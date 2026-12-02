@@ -553,6 +553,21 @@ export async function addTaskNote(taskId: string, text: string): Promise<Task> {
   return ((await res.json()) as { task: Task }).task;
 }
 
+export async function updateTaskNote(taskId: string, eventId: string, text: string): Promise<Task> {
+  const res = await fetch(`/api/tasks/${taskId}/notes/${eventId}`, {
+    method: 'PATCH',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ text }),
+  });
+  if (!res.ok) return failWith(res, 'Failed to edit note');
+  return ((await res.json()) as { task: Task }).task;
+}
+
+export async function deleteTaskNote(taskId: string, eventId: string): Promise<void> {
+  const res = await fetch(`/api/tasks/${taskId}/notes/${eventId}`, { method: 'DELETE', keepalive: true });
+  if (!res.ok) return failWith(res, 'Failed to remove note');
+}
+
 export async function fetchTaskEvents(taskId: string): Promise<TaskEvent[]> {
   const res = await fetch(`/api/tasks/${taskId}/events`);
   if (!res.ok) {

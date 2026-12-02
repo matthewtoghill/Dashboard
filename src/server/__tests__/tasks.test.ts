@@ -139,6 +139,36 @@ describe('Tasks, Projects, Subtasks & Dashboard REST API', () => {
     });
   });
 
+  it('edits and removes status notes, but no other events', async () => {
+    const id = (await app.inject({ method: 'POST', url: '/api/tasks', payload: { title: 'Noted' } })).json().task.id;
+    const add = (text: string) => app.inject({ method: 'POST', url: `/api/tasks/${id}/notes`, payload: { text } });
+    await add('First');
+    await add('Second');
+    const events = async () =>
+      (await app.inject({ method: 'GET', url: `/api/tasks/${id}/events` })).json().events as {
+        id: string;
+        kind: string;
+        to: string | null;
+        at: number;
+      }[];
+    const [second, first, created] = await events();
+    const note = (eventId: string, method: 'PATCH' | 'DELETE', payload?: object) =>
+      app.inject({ method, url: `/api/tasks/${id}/notes/${eventId}`, ...(payload ? { payload } : {}) });
+
+    const edited = await note(second.id, 'PATCH', { text: '  Second,  fixed ' });
+    expect(edited.json().task.latestNote).toEqual({ text: 'Second, fixed', at: second.at });
+    expect((await note(second.id, 'PATCH', { text: ' ' })).statusCode).toBe(400);
+
+    expect((await note(second.id, 'DELETE')).statusCode).toBe(204);
+    expect((await events()).map((e) => e.to ?? e.kind)).toEqual(['First', 'created']);
+    expect((await app.inject({ method: 'GET', url: '/api/tasks' })).json().tasks[0].latestNote.text).toBe('First');
+
+    expect((await note(second.id, 'DELETE')).statusCode).toBe(404);
+    expect((await note(created.id, 'DELETE')).statusCode).toBe(404);
+    expect((await note(created.id, 'PATCH', { text: 'x' })).statusCode).toBe(404);
+    expect((await app.inject({ method: 'DELETE', url: `/api/tasks/other/notes/${first.id}` })).statusCode).toBe(404);
+  });
+
   it('plans tasks, keeps one main thing per day and logs planning', async () => {
     const create = async (title: string) =>
       (await app.inject({ method: 'POST', url: '/api/tasks', payload: { title } })).json().task.id as string;

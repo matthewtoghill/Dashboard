@@ -11,6 +11,8 @@ import {
   updateSubtask,
   deleteSubtask,
   addTaskNote,
+  updateTaskNote,
+  deleteTaskNote,
   setAdoDismissed,
 } from '../api.ts';
 import { Project, SettingsResponse, Task, TaskStatus, UpdateSubtaskInput, UpdateTaskInput } from '../../shared/types.ts';
@@ -226,6 +228,24 @@ export function useTaskMutations({
     });
   };
 
+  const invalidateNotes = () =>
+    Promise.all([invalidateTasks(), queryClient.invalidateQueries({ queryKey: ['taskEvents'] })]);
+
+  const handleEditStatusNote = (taskId: string, eventId: string, text: string) =>
+    updateTaskNote(taskId, eventId, text).then(
+      () => invalidateNotes(),
+      (err) => showToast(errorMessage(err, 'Editing note failed'))
+    );
+
+  const handleDeleteStatusNote = (taskId: string, eventId: string) => {
+    // Like subtasks: undo only, no confirmation step
+    const undo = schedule([eventId], async () => {
+      await deleteTaskNote(taskId, eventId);
+      await invalidateNotes();
+    });
+    showToast('Status note removed', undo);
+  };
+
   const handleDeleteSubtask = (subtaskId: string) => {
     // Subtasks are low-stakes: undo only, no confirmation step.
     const undo = schedule([subtaskId], async () => {
@@ -315,6 +335,8 @@ export function useTaskMutations({
       updateSubtaskMutation.mutate({ subtaskId, ...input }),
     handleDeleteSubtask,
     handleAddNote: (taskId: string, text: string) => addNoteMutation.mutate({ taskId, text }),
+    handleEditStatusNote,
+    handleDeleteStatusNote,
     handleUpdateTask,
     handleRescheduleTask,
     handleToggleTask,

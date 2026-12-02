@@ -462,6 +462,8 @@ export const App: React.FC = () => {
     createTaskFromText,
     handleCreateSubtask,
     handleAddNote,
+    handleEditStatusNote,
+    handleDeleteStatusNote,
     handleUpdateSubtask,
     handleDeleteSubtask,
     handleUpdateTask,
@@ -1460,6 +1462,9 @@ export const App: React.FC = () => {
         onMergeTask={setMergeTaskId}
         onCreateSubtask={handleCreateSubtask}
         onAddNote={handleAddNote}
+        onEditNote={handleEditStatusNote}
+        onDeleteNote={handleDeleteStatusNote}
+        hiddenNoteIds={pendingIds}
         noteFocusRequest={noteFocusRequest}
         onUpdateSubtask={handleUpdateSubtask}
         onDeleteSubtask={handleDeleteSubtask}

@@ -212,6 +212,10 @@ interface TaskDetailDrawerProps {
   claudeSessionActions: ClaudeSessionActions;
   onShowShortcuts: () => void;
   onAddNote: (taskId: string, text: string) => void;
+  onEditNote: (taskId: string, eventId: string, text: string) => void;
+  onDeleteNote: (taskId: string, eventId: string) => void;
+  /** Status notes awaiting a deferred delete. */
+  hiddenNoteIds: ReadonlySet<string>;
   /** Bumped by "Status note…" in the right-click menu to focus the note input. */
   noteFocusRequest: { taskId: string; n: number } | null;
 }
@@ -231,6 +235,9 @@ export const TaskDetailDrawer: React.FC<TaskDetailDrawerProps> = ({
   claudeSessionActions,
   onShowShortcuts,
   onAddNote,
+  onEditNote,
+  onDeleteNote,
+  hiddenNoteIds,
   noteFocusRequest,
 }) => {
   const [title, setTitle] = useState('');
@@ -935,6 +942,9 @@ export const TaskDetailDrawer: React.FC<TaskDetailDrawerProps> = ({
             projects={projects}
             linkedSessionIds={claudeSessions.map((s) => s.sessionId).join()}
             onAddNote={onAddNote}
+            onEditNote={onEditNote}
+            onDeleteNote={onDeleteNote}
+            hiddenNoteIds={hiddenNoteIds}
             focusRequest={noteFocusRequest}
           />
         </div>
@@ -1074,9 +1084,13 @@ const TaskActivity: React.FC<{
   projects: Project[];
   linkedSessionIds: string;
   onAddNote: (taskId: string, text: string) => void;
+  onEditNote: (taskId: string, eventId: string, text: string) => void;
+  onDeleteNote: (taskId: string, eventId: string) => void;
+  hiddenNoteIds: ReadonlySet<string>;
   focusRequest: { taskId: string; n: number } | null;
-}> = ({ task, projects, linkedSessionIds, onAddNote, focusRequest }) => {
+}> = ({ task, projects, linkedSessionIds, onAddNote, onEditNote, onDeleteNote, hiddenNoteIds, focusRequest }) => {
   const [draft, setDraft] = useState('');
+  const [editingNoteId, setEditingNoteId] = useState<string | null>(null);
   const inputRef = useRef<HTMLInputElement>(null);
   const { data: events, error } = useQuery({
     // Session links don't touch updatedAt, so they're part of the key too
@@ -1086,7 +1100,16 @@ const TaskActivity: React.FC<{
     placeholderData: (previous, previousQuery) => (previousQuery?.queryKey[1] === task.id ? previous : undefined),
   });
 
-  useEffect(() => setDraft(''), [task.id]);
+  useEffect(() => {
+    setDraft('');
+    setEditingNoteId(null);
+  }, [task.id]);
+
+  const saveNote = (ev: TaskEvent, text: string) => {
+    setEditingNoteId(null);
+    const cleaned = text.replace(/\s+/g, ' ').trim();
+    if (cleaned && cleaned !== ev.to) onEditNote(task.id, ev.id, cleaned);
+  };
   // Deferred so it runs after the drawer's own focus handling on open
   useEffect(() => {
     if (focusRequest?.taskId !== task.id) return;
@@ -1100,7 +1123,7 @@ const TaskActivity: React.FC<{
     setDraft('');
   };
 
-  const notes = events?.filter((ev) => ev.kind === 'status_note') ?? [];
+  const notes = events?.filter((ev) => ev.kind === 'status_note' && !hiddenNoteIds.has(ev.id)) ?? [];
   const history = events?.filter((ev) => ev.kind !== 'status_note') ?? [];
 
   return (
@@ -1134,12 +1157,44 @@ const TaskActivity: React.FC<{
             {notes.map((ev) => (
               <li
                 key={ev.id}
-                className="relative text-sm text-zinc-700 dark:text-zinc-200 before:absolute before:-left-[17px] before:top-[7px] before:w-1.5 before:h-1.5 before:rounded-full before:bg-primary-500"
+                className="group relative flex items-start gap-1 text-sm text-zinc-700 dark:text-zinc-200 before:absolute before:-left-[17px] before:top-[7px] before:w-1.5 before:h-1.5 before:rounded-full before:bg-primary-500"
               >
-                {ev.to}
-                <span className="text-xs">
-                  <TimeStamp at={ev.at} />
-                </span>
+                {editingNoteId === ev.id ? (
+                  <input
+                    autoFocus
+                    defaultValue={ev.to ?? ''}
+                    maxLength={280}
+                    aria-label="Edit status note"
+                    onBlur={(e) => saveNote(ev, e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') e.currentTarget.blur();
+                      if (e.key === 'Escape') {
+                        e.stopPropagation();
+                        e.currentTarget.value = ev.to ?? ''; // revert so the blur save is a no-op
+                        setEditingNoteId(null);
+                      }
+                    }}
+                    className="flex-1 min-w-0 bg-transparent border-b border-primary-500 outline-none"
+                  />
+                ) : (
+                  <span className="flex-1 min-w-0">
+                    <button type="button" onClick={() => setEditingNoteId(ev.id)} title="Click to edit" className="text-left cursor-text">
+                      {ev.to}
+                    </button>
+                    <span className="text-xs">
+                      <TimeStamp at={ev.at} />
+                    </span>
+                  </span>
+                )}
+                <button
+                  type="button"
+                  onClick={() => onDeleteNote(task.id, ev.id)}
+                  aria-label={`Remove status note "${ev.to}"`}
+                  title="Remove status note"
+                  className="opacity-0 group-hover:opacity-100 focus:opacity-100 p-0.5 text-zinc-400 hover:text-red-500 transition-opacity cursor-pointer"
+                >
+                  <Trash2 className="w-3.5 h-3.5" />
+                </button>
               </li>
             ))}
           </ul>

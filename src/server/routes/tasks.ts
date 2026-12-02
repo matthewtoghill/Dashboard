@@ -2,7 +2,7 @@ import { FastifyInstance } from 'fastify';
 import { eq, desc, asc, and, ne, inArray, sql } from 'drizzle-orm';
 import crypto from 'node:crypto';
 import { AppDatabase } from '../db/index.ts';
-import { tasks, projects, subtasks, taskAdoLinks, taskSourceLinks, claudeSessions, DbTask, DbSubtask, DbTaskAdoLink } from '../db/schema.ts';
+import { tasks, projects, subtasks, taskAdoLinks, taskSourceLinks, claudeSessions, taskEvents, DbTask, DbSubtask, DbTaskAdoLink } from '../db/schema.ts';
 import {
   CreateTaskInputSchema,
   UpdateTaskInputSchema,
@@ -443,6 +443,37 @@ export async function registerTaskRoutes(app: FastifyInstance, db: AppDatabase) 
       db.update(tasks).set({ updatedAt: now }).where(eq(tasks.id, id)).run();
     });
     return reply.status(201).send({ task: getTaskWithSubtasks(id)! });
+  });
+
+  /** The status note `eventId` of task `id`; other event kinds are not editable. */
+  const findNote = (id: string, eventId: string) =>
+    db
+      .select({ id: taskEvents.id })
+      .from(taskEvents)
+      .where(and(eq(taskEvents.id, eventId), eq(taskEvents.taskId, id), eq(taskEvents.kind, 'status_note')))
+      .get();
+
+  // PATCH /api/tasks/:id/notes/:eventId — rewrite a status note's text; its time stays
+  app.patch<{ Params: { id: string; eventId: string } }>('/api/tasks/:id/notes/:eventId', async (request, reply) => {
+    const { id, eventId } = request.params;
+    if (!findNote(id, eventId)) return reply.status(404).send({ error: 'Status note not found' });
+    const parsed = CreateTaskNoteInputSchema.safeParse(request.body);
+    if (!parsed.success) {
+      return reply.status(400).send({
+        error: parsed.error.issues[0]?.message ?? 'Invalid note',
+        details: parsed.error.flatten(),
+      });
+    }
+    db.update(taskEvents).set({ to: parsed.data.text }).where(eq(taskEvents.id, eventId)).run();
+    return { task: getTaskWithSubtasks(id)! };
+  });
+
+  // DELETE /api/tasks/:id/notes/:eventId — remove a status note
+  app.delete<{ Params: { id: string; eventId: string } }>('/api/tasks/:id/notes/:eventId', async (request, reply) => {
+    const { id, eventId } = request.params;
+    if (!findNote(id, eventId)) return reply.status(404).send({ error: 'Status note not found' });
+    db.delete(taskEvents).where(eq(taskEvents.id, eventId)).run();
+    return reply.status(204).send();
   });
 
   // POST /api/tasks/:id/review — the weekly review kept the task; body { reviewedAt: null } undoes it.
