@@ -8,6 +8,7 @@ import {
   ExternalLink,
   Flag,
   Folder,
+  Merge,
   MessageSquare,
   Palette,
   PanelRightOpen,
@@ -49,6 +50,8 @@ export interface TaskMenuActions {
   onArchive: (task: Task) => void;
   onRestore: (task: Task) => void;
   onDelete: (id: string) => void;
+  /** Opens the merge dialog with this task as the one merged away. */
+  onMerge: (taskId: string) => void;
 }
 
 /** Right-click menu for a task. A ghost (future recurring occurrence) only offers "Open task". */
@@ -193,6 +196,7 @@ export function taskMenuItems(task: Task, ghost: boolean, a: TaskMenuActions): M
     isArchived
       ? { label: 'Restore', icon: ArchiveRestore, separatorBefore: true, onSelect: () => a.onRestore(task) }
       : { label: 'Archive', icon: Archive, separatorBefore: true, onSelect: () => a.onArchive(task) },
+    ...(isArchived ? [] : [{ label: 'Merge into…', icon: Merge, onSelect: () => a.onMerge(task.id) }]),
     { label: 'Delete', icon: Trash2, danger: true, onSelect: () => a.onDelete(task.id) }
   );
   return items;

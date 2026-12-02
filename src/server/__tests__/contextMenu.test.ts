@@ -40,6 +40,7 @@ const actions = (): TaskMenuActions => ({
   onArchive: vi.fn(),
   onRestore: vi.fn(),
   onDelete: vi.fn(),
+  onMerge: vi.fn(),
 });
 
 const labels = (task: Task, ghost = false) => taskMenuItems(task, ghost, actions()).map((i) => i.label);
@@ -53,7 +54,7 @@ describe('taskMenuItems', () => {
     const items = taskMenuItems(base, false, actions());
     expect(items.map((i) => i.label)).toEqual([
       'Open task', 'Edit title', 'Status note…', 'Plan for today', 'Make main thing', 'To Do', 'In Progress', 'On Hold', 'Completed', 'Priority', 'Due date',
-      'Move to project', 'Add tag', 'Copy title', 'Archive', 'Delete',
+      'Move to project', 'Add tag', 'Copy title', 'Archive', 'Merge into…', 'Delete',
     ]);
     expect(items.find((i) => i.label === 'To Do')?.checked).toBe(true);
   });
@@ -74,6 +75,7 @@ describe('taskMenuItems', () => {
     expect(list).not.toContain('To Do');
     expect(list).toContain('Restore');
     expect(list).not.toContain('Archive');
+    expect(list).not.toContain('Merge into…');
   });
 
   it('shows Azure DevOps only when linked, and skips moving to the same due date', () => {

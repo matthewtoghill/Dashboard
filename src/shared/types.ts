@@ -255,6 +255,20 @@ export const UpdateTaskInputSchema = z.object({
 });
 export type UpdateTaskInput = z.input<typeof UpdateTaskInputSchema>;
 
+/** Merge a task into `intoId`, which is kept: the ticked parts move over, then the merged task is deleted or closed. */
+export const MergeTaskInputSchema = z.object({
+  intoId: z.string().min(1),
+  /** ADO items, source links and Claude sessions. */
+  links: z.boolean().default(true),
+  subtasks: z.boolean().default(true),
+  /** The merged task's notes go below the kept task's, under a divider. */
+  notes: z.boolean().default(true),
+  tags: z.boolean().default(true),
+  /** Close marks the merged task done with a "Merged into" status note. */
+  remove: z.enum(['delete', 'close']).default('delete'),
+});
+export type MergeTaskInput = z.input<typeof MergeTaskInputSchema>;
+
 export const BulkTaskIdsSchema = z.object({
   ids: z.array(z.string()).min(1, 'At least one task id is required'),
 });

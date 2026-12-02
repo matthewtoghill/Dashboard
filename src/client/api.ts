@@ -2,6 +2,7 @@ import {
   Task,
   CreateTaskInput,
   UpdateTaskInput,
+  MergeTaskInput,
   Project,
   CreateProjectInput,
   UpdateProjectInput,
@@ -529,6 +530,17 @@ export async function reviewTask(taskId: string, reviewedAt?: number | null): Pr
   });
   if (!res.ok) return failWith(res, 'Failed to save review');
   return ((await res.json()) as { task: Task }).task;
+}
+
+/** Merges a task into `input.intoId`; `closed` is the merged task when it was closed rather than deleted. */
+export async function mergeTask(id: string, input: MergeTaskInput): Promise<{ task: Task; closed?: Task }> {
+  const res = await fetch(`/api/tasks/${id}/merge`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(input),
+  });
+  if (!res.ok) return failWith(res, 'Failed to merge tasks');
+  return (await res.json()) as { task: Task; closed?: Task };
 }
 
 export async function addTaskNote(taskId: string, text: string): Promise<Task> {

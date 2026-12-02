@@ -6,6 +6,7 @@ import {
   GripVertical,
   Plus,
   Trash2,
+  Merge,
   Calendar,
   Flag,
   Folder,
@@ -202,6 +203,7 @@ interface TaskDetailDrawerProps {
   /** Status changes go through here so completing shows the usual toast and undo. */
   onSetStatus: (task: Task, status: TaskStatus) => void;
   onDeleteTask: (id: string) => void;
+  onMergeTask: (id: string) => void;
   onCreateSubtask: (taskId: string, title: string) => void;
   onUpdateSubtask: (subtaskId: string, input: UpdateSubtaskInput) => void;
   onDeleteSubtask: (subtaskId: string) => void;
@@ -221,6 +223,7 @@ export const TaskDetailDrawer: React.FC<TaskDetailDrawerProps> = ({
   onUpdateTask,
   onSetStatus,
   onDeleteTask,
+  onMergeTask,
   onCreateSubtask,
   onUpdateSubtask,
   onDeleteSubtask,
@@ -439,6 +442,17 @@ export const TaskDetailDrawer: React.FC<TaskDetailDrawerProps> = ({
           </div>
 
           <div className="flex items-center gap-1">
+            {task.status !== 'archived' && (
+              <button
+                type="button"
+                onClick={() => onMergeTask(task.id)}
+                aria-label="Merge into another task"
+                title="Merge into another task"
+                className="p-1.5 rounded-lg text-zinc-400 hover:text-zinc-700 dark:hover:text-zinc-200 hover:bg-zinc-100 dark:hover:bg-zinc-800 transition-colors cursor-pointer"
+              >
+                <Merge className="w-4 h-4" />
+              </button>
+            )}
             <button
               type="button"
               onClick={() => onDeleteTask(task.id)}

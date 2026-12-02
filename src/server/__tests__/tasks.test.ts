@@ -8,6 +8,7 @@ import {
   tasksToCsv,
   sortOrderForMove,
 } from '../../client/utils/taskUtils.ts';
+import type { Task } from '../../shared/types.ts';
 
 describe('Tasks, Projects, Subtasks & Dashboard REST API', () => {
   let app: FastifyInstance;
@@ -66,6 +67,76 @@ describe('Tasks, Projects, Subtasks & Dashboard REST API', () => {
 
     await app.inject({ method: 'POST', url: '/api/tasks/bulk-archive', payload: { ids: [id] } });
     expect((await patch({ completedAt: 4_000 })).completedAt).toBe(4_000);
+  });
+
+  describe('merge', () => {
+    const create = async (payload: object) =>
+      (await app.inject({ method: 'POST', url: '/api/tasks', payload })).json().task.id as string;
+    const all = async () => (await app.inject({ method: 'GET', url: '/api/tasks' })).json().tasks as Task[];
+    const merge = (id: string, payload: object) => app.inject({ method: 'POST', url: `/api/tasks/${id}/merge`, payload });
+    const events = async (id: string) =>
+      (await app.inject({ method: 'GET', url: `/api/tasks/${id}/events` })).json().events as { kind: string; to: string | null }[];
+
+    /** A task imported by mistake (ADO link, source, session, subtask, notes, tag) and the task it belongs in. */
+    const setup = async () => {
+      const keep = await create({ title: 'Keep', description: 'Kept notes', tags: ['a'], sourceUrls: ['https://x.test/1'] });
+      await app.inject({ method: 'POST', url: `/api/tasks/${keep}/subtasks`, payload: { title: 'Keep step' } });
+      const item = {
+        externalId: 'workitem/42',
+        title: 'Item 42',
+        url: 'https://dev.azure.com/org/p/_workitems/edit/42',
+        adoProject: 'p',
+        type: 'Bug',
+        state: 'Active',
+      };
+      await app.inject({ method: 'POST', url: '/api/ado/import', payload: { items: [item] } });
+      const drop = (await all()).find((t) => t.title === 'Item 42')!.id;
+      await app.inject({
+        method: 'PATCH',
+        url: `/api/tasks/${drop}`,
+        payload: { description: 'Dropped notes', tags: ['a', 'b'], sourceUrls: ['https://x.test/1', 'https://x.test/2'] },
+      });
+      await app.inject({ method: 'POST', url: `/api/tasks/${drop}/subtasks`, payload: { title: 'Drop step' } });
+      await app.inject({ method: 'POST', url: '/api/claude/events', payload: { session_id: 's1', hook_event_name: 'SessionStart' } });
+      await app.inject({ method: 'PATCH', url: '/api/claude/sessions/s1', payload: { taskId: drop } });
+      return { keep, drop };
+    };
+
+    it('moves links, subtasks, notes and tags into the kept task and deletes the other', async () => {
+      const { keep, drop } = await setup();
+      const res = await merge(drop, { intoId: keep });
+      expect(res.statusCode).toBe(200);
+      const kept = res.json().task as Task;
+      expect(kept.adoLinks.map((l) => l.externalId)).toEqual(['workitem/42']);
+      expect(kept.sourceUrls).toEqual(['https://x.test/1', 'https://x.test/2']);
+      expect(kept.subtasks.map((s) => s.title)).toEqual(['Keep step', 'Drop step']);
+      expect(kept.description).toBe('Kept notes\n\n---\n\nDropped notes');
+      expect(kept.tags).toEqual(['a', 'b']);
+      expect((await all()).map((t) => t.id)).toEqual([keep]);
+      const sessions = (await app.inject({ method: 'GET', url: '/api/claude/sessions' })).json().sessions;
+      expect(sessions[0].taskId).toBe(keep);
+      expect((await events(keep)).map((e) => e.to)).toContain('Merged in "Item 42"');
+    });
+
+    it('closes the other task and leaves unticked parts on it', async () => {
+      const { keep, drop } = await setup();
+      const res = await merge(drop, { intoId: keep, subtasks: false, notes: false, tags: false, remove: 'close' });
+      const { task: kept, closed } = res.json() as { task: Task; closed: Task };
+      expect(kept.adoLinks).toHaveLength(1);
+      expect(kept.subtasks.map((s) => s.title)).toEqual(['Keep step']);
+      expect(kept.description).toBe('Kept notes');
+      expect(kept.tags).toEqual(['a']);
+      expect(closed).toMatchObject({ status: 'done', adoLinks: [], sourceUrls: [], description: 'Dropped notes' });
+      expect(closed.subtasks.map((s) => s.title)).toEqual(['Drop step']);
+      expect((await events(drop)).map((e) => e.to)).toContain('Merged into "Keep"');
+    });
+
+    it('rejects merging into itself or a missing task', async () => {
+      const id = await create({ title: 'Solo' });
+      expect((await merge(id, { intoId: id })).statusCode).toBe(400);
+      expect((await merge(id, { intoId: 'missing' })).statusCode).toBe(404);
+      expect((await merge('missing', { intoId: id })).statusCode).toBe(404);
+    });
   });
 
   it('plans tasks, keeps one main thing per day and logs planning', async () => {

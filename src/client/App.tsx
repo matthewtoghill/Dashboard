@@ -37,7 +37,9 @@ import {
   deleteNote,
   createNote,
   updateNote,
+  mergeTask,
 } from './api.ts';
+import { MergeChoice, MergeTaskDialog } from './components/MergeTaskDialog.tsx';
 import {
   Task,
   WidgetConfig,
@@ -211,6 +213,8 @@ export const App: React.FC = () => {
 
   // Selected Task for Detail Drawer & Command Palette state
   const [selectedTaskId, setSelectedTaskId] = useState<string | null>(null);
+  /** The task being merged away, while the merge dialog is open. */
+  const [mergeTaskId, setMergeTaskId] = useState<string | null>(null);
   const [noteFocusRequest, setNoteFocusRequest] = useState<{ taskId: string; n: number } | null>(null);
   const [selectedSessionId, setSelectedSessionId] = useState<string | null>(null);
   // The note open in the side panel on the Notes page; id null while a new note is still empty.
@@ -397,6 +401,17 @@ export const App: React.FC = () => {
 
   const invalidate = (...keys: string[]) =>
     Promise.all(keys.map((key) => queryClient.invalidateQueries({ queryKey: [key] })));
+
+  const handleMerge = ({ fromId, intoId, parts, remove }: MergeChoice) =>
+    mergeTask(fromId, { intoId, ...parts, remove }).then(
+      ({ task: kept }) => {
+        // The drawer follows the merge to the kept task
+        setSelectedTaskId((selected) => (selected === fromId ? kept.id : selected));
+        showToast(`Merged into "${kept.title}"`);
+        return invalidate('tasks', 'claudeSessions', 'adoItems', 'dashboard');
+      },
+      (err) => showToast(errorMessage(err, 'Merge failed'))
+    );
 
   const { pendingIds, schedule } = useDeferredDelete((err) => {
     showToast(errorMessage(err, 'Delete failed'));
@@ -865,6 +880,7 @@ export const App: React.FC = () => {
         onArchive: handleArchiveTask,
         onRestore: (t) => handleRestoreTasks([t]),
         onDelete: handleDeleteTask,
+        onMerge: setMergeTaskId,
       }),
     };
   };
@@ -1441,6 +1457,7 @@ export const App: React.FC = () => {
         onUpdateTask={handleUpdateTask}
         onSetStatus={handleSetStatus}
         onDeleteTask={handleDeleteTask}
+        onMergeTask={setMergeTaskId}
         onCreateSubtask={handleCreateSubtask}
         onAddNote={handleAddNote}
         noteFocusRequest={noteFocusRequest}
@@ -1449,6 +1466,13 @@ export const App: React.FC = () => {
         claudeSessions={claudeSessionsByTaskId.get(selectedTask?.id ?? '') ?? []}
         claudeSessionActions={claudeSessionActions}
         onShowShortcuts={() => setShortcutsOpen(true)}
+      />
+
+      <MergeTaskDialog
+        task={tasks.find((t) => t.id === mergeTaskId) ?? null}
+        tasks={tasks}
+        onClose={() => setMergeTaskId(null)}
+        onMerge={handleMerge}
       />
 
       {/* Slide-over Claude Session Panel */}

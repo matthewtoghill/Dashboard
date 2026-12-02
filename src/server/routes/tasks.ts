@@ -2,7 +2,7 @@ import { FastifyInstance } from 'fastify';
 import { eq, desc, asc, and, ne, inArray, sql } from 'drizzle-orm';
 import crypto from 'node:crypto';
 import { AppDatabase } from '../db/index.ts';
-import { tasks, projects, subtasks, taskAdoLinks, taskSourceLinks, DbTask, DbSubtask, DbTaskAdoLink } from '../db/schema.ts';
+import { tasks, projects, subtasks, taskAdoLinks, taskSourceLinks, claudeSessions, DbTask, DbSubtask, DbTaskAdoLink } from '../db/schema.ts';
 import {
   CreateTaskInputSchema,
   UpdateTaskInputSchema,
@@ -11,6 +11,7 @@ import {
   ReviewTaskInputSchema,
   UpdateSubtaskInputSchema,
   BulkTaskIdsSchema,
+  MergeTaskInputSchema,
   Task,
   Subtask,
   TaskAdoLink,
@@ -458,6 +459,99 @@ export async function registerTaskRoutes(app: FastifyInstance, db: AppDatabase) 
     const reviewedAt = parsed.data.reviewedAt === undefined ? Date.now() : parsed.data.reviewedAt;
     db.update(tasks).set({ reviewedAt }).where(eq(tasks.id, id)).run();
     return { task: getTaskWithSubtasks(id)! };
+  });
+
+  // POST /api/tasks/:id/merge — moves the ticked parts into body.intoId, then deletes or closes this task
+  app.post<{ Params: { id: string } }>('/api/tasks/:id/merge', async (request, reply) => {
+    const parsed = MergeTaskInputSchema.safeParse(request.body);
+    if (!parsed.success) {
+      return reply.status(400).send({ error: 'Invalid merge payload', details: parsed.error.flatten() });
+    }
+    const input = parsed.data;
+    const { id } = request.params;
+    if (id === input.intoId) return reply.status(400).send({ error: 'Cannot merge a task into itself' });
+    const from = db.select().from(tasks).where(eq(tasks.id, id)).get();
+    const into = db.select().from(tasks).where(eq(tasks.id, input.intoId)).get();
+    if (!from || !into) return reply.status(404).send({ error: 'Task not found' });
+
+    const now = Date.now();
+    const source = requestSource(request.headers);
+    db.transaction(() => {
+      const intoPatch: Partial<DbTask> = { updatedAt: now };
+      if (input.links) {
+        db.update(taskAdoLinks).set({ taskId: into.id }).where(eq(taskAdoLinks.taskId, from.id)).run();
+        setSourceUrls(db, into.id, [...listSourceUrls(db, into.id), ...listSourceUrls(db, from.id)], now);
+        db.delete(taskSourceLinks).where(eq(taskSourceLinks.taskId, from.id)).run();
+        const sessions = db.select().from(claudeSessions).where(eq(claudeSessions.taskId, from.id)).all();
+        db.update(claudeSessions).set({ taskId: into.id }).where(eq(claudeSessions.taskId, from.id)).run();
+        recordTaskEvents(
+          db,
+          into.id,
+          sessions.map((s) => ({ kind: 'session_linked' as const, to: s.title || s.sessionId })),
+          source,
+          now
+        );
+      }
+      if (input.subtasks) {
+        const last = db
+          .select({ sortOrder: subtasks.sortOrder })
+          .from(subtasks)
+          .where(eq(subtasks.taskId, into.id))
+          .orderBy(desc(subtasks.sortOrder))
+          .get();
+        const moving = db.select().from(subtasks).where(eq(subtasks.taskId, from.id)).orderBy(asc(subtasks.sortOrder)).all();
+        moving.forEach((sub, i) => {
+          db.update(subtasks)
+            .set({ taskId: into.id, sortOrder: (last?.sortOrder ?? -1) + 1 + i })
+            .where(eq(subtasks.id, sub.id))
+            .run();
+        });
+      }
+      if (input.notes && from.description.trim()) {
+        intoPatch.description = into.description.trim()
+          ? `${into.description.trimEnd()}
+
+---
+
+${from.description.trim()}`
+          : from.description;
+      }
+      if (input.tags) {
+        intoPatch.tags = JSON.stringify([...new Set([...JSON.parse(into.tags), ...JSON.parse(from.tags)])]);
+      }
+      db.update(tasks).set(intoPatch).where(eq(tasks.id, into.id)).run();
+      recordTaskEvents(db, into.id, [{ kind: 'status_note', to: `Merged in "${from.title}"` }], source, now);
+
+      if (input.remove === 'delete') {
+        db.delete(tasks).where(eq(tasks.id, from.id)).run();
+        return;
+      }
+      // Closing is not a completion of the work, so a recurring task spawns no next occurrence
+      db.update(tasks)
+        .set({
+          status: 'done',
+          completedAt: from.completedAt ?? now,
+          holdReason: null,
+          heldSince: null,
+          updatedAt: now,
+          ...(input.notes && from.description.trim() ? { description: '' } : {}),
+        })
+        .where(eq(tasks.id, from.id))
+        .run();
+      const closed = db.select().from(tasks).where(eq(tasks.id, from.id)).get()!;
+      recordTaskEvents(
+        db,
+        from.id,
+        [...diffTask(from, closed), { kind: 'status_note', to: `Merged into "${into.title}"` }],
+        source,
+        now
+      );
+    });
+
+    return {
+      task: getTaskWithSubtasks(into.id)!,
+      ...(input.remove === 'close' ? { closed: getTaskWithSubtasks(from.id)! } : {}),
+    };
   });
 
   // DELETE /api/tasks/:id
