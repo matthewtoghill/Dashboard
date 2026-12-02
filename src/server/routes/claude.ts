@@ -139,6 +139,30 @@ export function findTranscript(sessionId: string, dir = path.join(claudeDir(), '
 }
 
 /**
+ * Whether a session is still open, from Claude Code's live session registry
+ * (~/.claude/sessions/<pid>.json, removed when the session closes or is archived).
+ * null when the registry can't be read, so a missing folder never ends every session.
+ */
+export function isSessionLive(sessionId: string, dir = path.join(claudeDir(), 'sessions')): boolean | null {
+  let files: string[];
+  try {
+    files = fs.readdirSync(dir).filter((f) => /^\d{1,10}\.json$/.test(f));
+  } catch {
+    return null;
+  }
+  return files.some((f) => {
+    try {
+      const entry = JSON.parse(fs.readFileSync(path.join(dir, f), 'utf8'));
+      if (entry?.sessionId !== sessionId) return false;
+      process.kill(Number(f.slice(0, -5)), 0); // throws if the process is gone (crash left the file)
+      return true;
+    } catch {
+      return false;
+    }
+  });
+}
+
+/**
  * The desktop app's id (local_...) for a session, from Claude Code's live session registry
  * (~/.claude/sessions/<pid>.json). Undocumented format, so any surprise just means no deep link.
  */
@@ -338,16 +362,21 @@ export async function registerClaudeRoutes(app: FastifyInstance, db: AppDatabase
     return { session: listClaudeSessions(db, request.params.id)[0] };
   });
 
-  // POST /api/claude/sessions/:id/refresh-title — re-reads Claude's title from the transcript,
-  // for a /rename that hasn't been followed by a turn yet (no hook fires on rename)
-  app.post<{ Params: { id: string } }>('/api/claude/sessions/:id/refresh-title', async (request, reply) => {
+  // POST /api/claude/sessions/:id/refresh — re-reads Claude's title from the transcript (no hook
+  // fires on /rename) and ends the session if it's gone from the live registry (missed SessionEnd)
+  app.post<{ Params: { id: string } }>('/api/claude/sessions/:id/refresh', async (request, reply) => {
     const { id } = request.params;
-    if (!db.select().from(claudeSessions).where(eq(claudeSessions.sessionId, id)).get()) {
-      return reply.status(404).send({ error: 'Session not found' });
-    }
+    const existing = db.select().from(claudeSessions).where(eq(claudeSessions.sessionId, id)).get();
+    if (!existing) return reply.status(404).send({ error: 'Session not found' });
     const transcript = findTranscript(id);
     const title = transcript ? await readTranscriptTitle(transcript) : '';
-    if (title) db.update(claudeSessions).set({ title }).where(eq(claudeSessions.sessionId, id)).run();
+    const ended = existing.state !== 'ended' && isSessionLive(id) === false;
+    if (title || ended) {
+      db.update(claudeSessions)
+        .set({ ...(title ? { title } : {}), ...(ended ? { state: 'ended' as const } : {}) })
+        .where(eq(claudeSessions.sessionId, id))
+        .run();
+    }
     return { session: listClaudeSessions(db, id)[0] };
   });
 

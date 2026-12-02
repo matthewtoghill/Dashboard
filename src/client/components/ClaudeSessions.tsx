@@ -24,7 +24,7 @@ import {
   deleteClaudeFolder,
   fetchClaudeFolders,
   fetchProjects,
-  refreshClaudeSessionTitle,
+  refreshClaudeSession,
   saveClaudeFolder,
   updateTask,
 } from '../api.ts';
@@ -200,24 +200,24 @@ const CopyButton: React.FC<{ text: string; label: string; title?: string; withLa
   );
 };
 
-/** Re-reads the title from the transcript: renaming a session fires no hook. */
-const RefreshTitleButton: React.FC<{ session: ClaudeSession; withLabel?: boolean }> = ({ session, withLabel }) => {
+/** Re-reads the title and whether the session is still open: renames and missed hooks fire nothing. */
+const RefreshButton: React.FC<{ session: ClaudeSession; withLabel?: boolean }> = ({ session, withLabel }) => {
   const queryClient = useQueryClient();
   const refresh = useMutation({
-    mutationFn: () => refreshClaudeSessionTitle(session.sessionId),
+    mutationFn: () => refreshClaudeSession(session.sessionId),
     onSettled: () => queryClient.invalidateQueries({ queryKey: ['claudeSessions'] }),
   });
   return (
     <button
       type="button"
-      aria-label="Refresh title"
-      title="Refresh title from Claude"
+      aria-label="Refresh from Claude"
+      title="Refresh title and state from Claude"
       disabled={refresh.isPending}
       onClick={() => refresh.mutate()}
       className={`${iconButtonClass} inline-flex items-center gap-1.5 text-xs`}
     >
       <RefreshCw className={`w-3.5 h-3.5 ${refresh.isPending ? 'animate-spin' : ''}`} />
-      {withLabel && <span>Refresh title</span>}
+      {withLabel && <span>Refresh</span>}
     </button>
   );
 };
@@ -611,7 +611,7 @@ export const ClaudeSessionItem: React.FC<
         <Unlink className="w-3.5 h-3.5" />
       </button>
     )}
-    <RefreshTitleButton session={session} />
+    <RefreshButton session={session} />
     <OpenSessionLink session={session} />
     <CopyResumeButton session={session} />
     {tasks && (
@@ -699,7 +699,7 @@ export const ClaudeSessionsRail: React.FC<
                   onCreateTask={onCreateTask}
                   compact
                 />
-                <RefreshTitleButton session={s} />
+                <RefreshButton session={s} />
                 <OpenSessionLink session={s} />
                 <CopyResumeButton session={s} />
                 <button
@@ -900,7 +900,7 @@ export const ClaudeSessionPanel: React.FC<
           <div className="flex flex-wrap items-center gap-1">
             <OpenSessionLink session={session} withLabel />
             <CopyResumeButton session={session} withLabel />
-            <RefreshTitleButton session={session} withLabel />
+            <RefreshButton session={session} withLabel />
             <button
               type="button"
               onClick={() => onToggleCleared(session)}
@@ -1072,6 +1072,7 @@ const SessionCard: React.FC<{ session: ClaudeSession; tasks: Task[]; projects: P
               <FolderInput className="w-3.5 h-3.5" />
             </button>
           )}
+          <RefreshButton session={s} />
           <OpenSessionLink session={s} />
           <CopyResumeButton session={s} />
           <button

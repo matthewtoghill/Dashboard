@@ -233,9 +233,20 @@ describe('Claude sessions API', () => {
       await post({ ...base, hook_event_name: 'Stop' });
       expect((await list())[0].title).toBe('Fix CI build');
       fs.appendFileSync(transcript, '\n' + JSON.stringify({ type: 'custom-title', customTitle: 'Renamed' }));
-      const refreshed = await app.inject({ method: 'POST', url: '/api/claude/sessions/abc/refresh-title' });
+      const refreshed = await app.inject({ method: 'POST', url: '/api/claude/sessions/abc/refresh' });
       expect(refreshed.json().session.title).toBe('Renamed');
-      expect((await app.inject({ method: 'POST', url: '/api/claude/sessions/nope/refresh-title' })).statusCode).toBe(404);
+      // No registry folder: state is left alone
+      expect(refreshed.json().session.state).toBe('idle');
+      // In the registry with a live pid: still open; gone from it: ended
+      const registry = path.join(configDir, 'sessions');
+      fs.mkdirSync(registry);
+      fs.writeFileSync(path.join(registry, `${process.pid}.json`), JSON.stringify({ sessionId: 'abc' }));
+      const refresh = async () =>
+        (await app.inject({ method: 'POST', url: '/api/claude/sessions/abc/refresh' })).json().session.state;
+      expect(await refresh()).toBe('idle');
+      fs.rmSync(path.join(registry, `${process.pid}.json`));
+      expect(await refresh()).toBe('ended');
+      expect((await app.inject({ method: 'POST', url: '/api/claude/sessions/nope/refresh' })).statusCode).toBe(404);
     } finally {
       vi.unstubAllEnvs();
       fs.rmSync(configDir, { recursive: true, force: true });

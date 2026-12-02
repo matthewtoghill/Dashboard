@@ -396,10 +396,10 @@ export async function updateClaudeSession(
   return ((await res.json()) as { session: ClaudeSession }).session;
 }
 
-export async function refreshClaudeSessionTitle(sessionId: string): Promise<ClaudeSession> {
-  const res = await fetch(`/api/claude/sessions/${encodeURIComponent(sessionId)}/refresh-title`, { method: 'POST' });
+export async function refreshClaudeSession(sessionId: string): Promise<ClaudeSession> {
+  const res = await fetch(`/api/claude/sessions/${encodeURIComponent(sessionId)}/refresh`, { method: 'POST' });
   if (!res.ok) {
-    throw new Error(`Failed to refresh session title: ${res.statusText}`);
+    throw new Error(`Failed to refresh session: ${res.statusText}`);
   }
   return ((await res.json()) as { session: ClaudeSession }).session;
 }
