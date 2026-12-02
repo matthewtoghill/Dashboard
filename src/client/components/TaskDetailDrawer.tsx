@@ -932,7 +932,24 @@ export const TaskDetailDrawer: React.FC<TaskDetailDrawerProps> = ({
             Created {formatTimestamp(task.createdAt)}
           </span>
           {task.completedAt ? (
-            <span>Completed {formatTimestamp(task.completedAt)}</span>
+            <span className="flex items-center gap-1.5">
+              <span title={formatTimestamp(task.completedAt)}>Completed</span>
+              <input
+                type="date"
+                aria-label="Completed on"
+                value={toIsoDate(new Date(task.completedAt))}
+                max={getTodayIso()}
+                onChange={(e) => {
+                  if (!e.target.value || !task.completedAt) return;
+                  // Keep the time of day, so only the date moves
+                  const done = new Date(task.completedAt);
+                  const day = parseIsoDate(e.target.value);
+                  day.setHours(done.getHours(), done.getMinutes(), done.getSeconds(), done.getMilliseconds());
+                  onUpdateTask(task.id, { completedAt: day.getTime() });
+                }}
+                className="text-[11px] px-1 py-0.5 rounded-md border border-zinc-200 dark:border-zinc-700 bg-white dark:bg-zinc-900 text-zinc-600 dark:text-zinc-300 focus:outline-none focus:border-primary-500"
+              />
+            </span>
           ) : (
             <span>Updated {formatTimestamp(task.updatedAt)}</span>
           )}

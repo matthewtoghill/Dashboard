@@ -244,6 +244,8 @@ export const UpdateTaskInputSchema = z.object({
   holdReason: z.string().trim().nullable().optional(),
   /** Backdates when an on hold task went on hold. Ignored unless the task is on hold. */
   heldSince: z.number().int().optional(),
+  /** Backdates when a completed task was finished. Ignored unless the task has a completion; capped at now. */
+  completedAt: z.number().int().optional(),
   /** Adds the task to the daily plan on that day, or removes it (null, which also clears mainThingOn). */
   plannedFor: IsoDateSchema.nullable().optional(),
   /** Makes the task that day's main thing (planning it too), replacing any other; null clears it. */

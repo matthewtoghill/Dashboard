@@ -54,6 +54,20 @@ describe('Tasks, Projects, Subtasks & Dashboard REST API', () => {
     expect(resumed.heldSince).toBeNull();
   });
 
+  it('backdates a completion, ignoring it on open tasks and capping it at now', async () => {
+    const id = (await app.inject({ method: 'POST', url: '/api/tasks', payload: { title: 'Late close' } })).json().task.id;
+    const patch = async (payload: object) =>
+      (await app.inject({ method: 'PATCH', url: `/api/tasks/${id}`, payload })).json().task;
+
+    expect((await patch({ completedAt: 1_000 })).completedAt).toBeNull();
+    expect((await patch({ status: 'done', completedAt: 2_000 })).completedAt).toBe(2_000);
+    expect((await patch({ completedAt: 3_000 })).completedAt).toBe(3_000);
+    expect((await patch({ completedAt: Date.now() + 86_400_000 })).completedAt).toBeLessThanOrEqual(Date.now());
+
+    await app.inject({ method: 'POST', url: '/api/tasks/bulk-archive', payload: { ids: [id] } });
+    expect((await patch({ completedAt: 4_000 })).completedAt).toBe(4_000);
+  });
+
   it('plans tasks, keeps one main thing per day and logs planning', async () => {
     const create = async (title: string) =>
       (await app.inject({ method: 'POST', url: '/api/tasks', payload: { title } })).json().task.id as string;

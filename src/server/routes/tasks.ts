@@ -337,6 +337,7 @@ export async function registerTaskRoutes(app: FastifyInstance, db: AppDatabase) 
     } else if (input.status === 'todo' || input.status === 'in_progress' || input.status === 'on_hold') {
       completedAt = null;
     }
+    if (input.completedAt !== undefined && completedAt !== null) completedAt = Math.min(input.completedAt, now);
 
     // On hold keeps a reason and start time; any other status clears them. Archiving a held
     // task keeps them so a restore returns it on hold.
