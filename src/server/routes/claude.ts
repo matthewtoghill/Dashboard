@@ -1,5 +1,5 @@
 import { FastifyInstance } from 'fastify';
-import { and, asc, desc, eq, isNull, lt } from 'drizzle-orm';
+import { and, asc, desc, eq, inArray, isNull, lt } from 'drizzle-orm';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -352,6 +352,8 @@ export async function registerClaudeRoutes(app: FastifyInstance, db: AppDatabase
       if (taskId !== undefined && taskId !== existing.taskId) {
         const label = existing.title || existing.sessionId;
         const source = requestSource(request.headers);
+        const touched = [existing.taskId, taskId].filter((id): id is string => !!id);
+        db.update(tasks).set({ updatedAt: Date.now() }).where(inArray(tasks.id, touched)).run();
         if (existing.taskId) {
           recordTaskEvents(db, existing.taskId, [{ kind: 'session_unlinked', from: label }], source);
         }

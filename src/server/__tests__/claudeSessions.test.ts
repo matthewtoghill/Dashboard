@@ -318,6 +318,25 @@ describe('Claude sessions API', () => {
     expect((await list())[0].taskId).toBeNull();
   });
 
+  it('bumps updatedAt on the task gaining and the task losing a session', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(1_000);
+    await post({ session_id: 's1', hook_event_name: 'SessionStart', cwd: '/x' });
+    const a = await createTask();
+    const b = await createTask();
+    const updatedAt = async (id: string) =>
+      (await app.inject({ method: 'GET', url: '/api/tasks' })).json().tasks.find((t: { id: string }) => t.id === id)
+        .updatedAt;
+
+    vi.setSystemTime(2_000);
+    await app.inject({ method: 'PATCH', url: '/api/claude/sessions/s1', payload: { taskId: a } });
+    expect([await updatedAt(a), await updatedAt(b)]).toEqual([2_000, 1_000]);
+
+    vi.setSystemTime(3_000);
+    await app.inject({ method: 'PATCH', url: '/api/claude/sessions/s1', payload: { taskId: b } });
+    expect([await updatedAt(a), await updatedAt(b)]).toEqual([3_000, 3_000]);
+  });
+
   it('starts a linked todo task on the next prompt, not on linking, and leaves other statuses alone', async () => {
     const task = async (id: string) =>
       (await app.inject({ method: 'GET', url: '/api/tasks' })).json().tasks.find((t: { id: string }) => t.id === id);

@@ -565,7 +565,8 @@ export const App: React.FC = () => {
     mutationFn: ({ sessionId, input }: { sessionId: string; input: UpdateClaudeSessionInput }) =>
       updateClaudeSession(sessionId, input),
     onError: (err) => showToast(errorMessage(err, 'Updating session failed')),
-    onSettled: () => invalidate('claudeSessions'),
+    // Linking bumps the task's updatedAt
+    onSettled: () => invalidate('claudeSessions', 'tasks'),
   });
   const selectedSession = claudeSessions.find((s) => s.sessionId === selectedSessionId) ?? null;
 

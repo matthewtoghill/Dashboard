@@ -1093,7 +1093,7 @@ const TaskActivity: React.FC<{
   const [editingNoteId, setEditingNoteId] = useState<string | null>(null);
   const inputRef = useRef<HTMLInputElement>(null);
   const { data: events, error } = useQuery({
-    // Session links don't touch updatedAt, so they're part of the key too
+    // Sessions poll but tasks don't, so a link made elsewhere shows up via the session ids first
     queryKey: ['taskEvents', task.id, task.updatedAt, linkedSessionIds],
     queryFn: () => fetchTaskEvents(task.id),
     // Each edit is a new key: keep showing this task's events until the refetch lands
