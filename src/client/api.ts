@@ -472,6 +472,27 @@ export async function importAdoItems(items: AdoItem[], taskId?: string): Promise
   return (await res.json()) as { importedCount: number };
 }
 
+/** Thrown by linkAdoItem when the item is already linked to another task. */
+export class AdoLinkConflict extends Error {
+  constructor(message: string, readonly taskTitle: string) {
+    super(message);
+  }
+}
+
+/** Links an item given by id (123, !45 for a PR) or URL to a task; `move` takes it from another task. */
+export async function linkAdoItem(taskId: string, ref: string, move = false): Promise<void> {
+  const res = await fetch('/api/ado/link', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ taskId, ref, move }),
+  });
+  if (res.status === 409) {
+    const body = (await res.json().catch(() => null)) as { error?: string; taskTitle?: string } | null;
+    if (body?.taskTitle) throw new AdoLinkConflict(body.error ?? 'Linked to another task', body.taskTitle);
+  }
+  if (!res.ok) return failWith(res, 'Failed to link item');
+}
+
 export async function unlinkAdoItem(externalId: string): Promise<void> {
   const res = await fetch(`/api/ado/links/${externalId}`, { method: 'DELETE' });
   if (!res.ok) return failWith(res, 'Failed to unlink item');

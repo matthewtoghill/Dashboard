@@ -528,6 +528,15 @@ export const AdoItemSchema = z.object({
 });
 export type AdoItem = z.infer<typeof AdoItemSchema>;
 
+/** Links one Azure DevOps item, given by id or URL, to a task. */
+export const AdoLinkInputSchema = z.object({
+  taskId: z.string().min(1),
+  /** 123 or #123 (a work item), !45 (a pull request), or a work item or pull request URL. */
+  ref: z.string().trim().min(1).max(2000),
+  /** Move the item from the task it is linked to now, if any. */
+  move: z.boolean().optional(),
+});
+
 export const AdoImportInputSchema = z.object({
   items: z.array(AdoItemSchema).min(1, 'Select at least one item').max(500),
   /** Link the items to this task instead of creating a task per item. */

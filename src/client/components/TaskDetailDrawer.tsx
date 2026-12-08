@@ -58,7 +58,7 @@ import { MarkdownNotes } from './MarkdownNotes.tsx';
 import { MarkdownToolbar } from './MarkdownToolbar.tsx';
 import { EditorShortcutsButton } from './Feedback.tsx';
 import { DateInput } from './DatePicker.tsx';
-import { LinkedAdoItems } from './AdoImport.tsx';
+import { AddAdoLink, LinkedAdoItems } from './AdoImport.tsx';
 import { SOURCE_ICONS } from './TaskRow.tsx';
 import { ClaudeSessionActions, ClaudeSessionItem } from './ClaudeSessions.tsx';
 
@@ -830,13 +830,14 @@ export const TaskDetailDrawer: React.FC<TaskDetailDrawerProps> = ({
             />
           </div>
 
-          {task.adoLinks.length > 0 && (
-            <div className="space-y-1">
+          {(task.adoLinks.length > 0 || projects.find((p) => p.id === task.projectId)?.adoEnabled !== false) && (
+            <div className="space-y-1.5">
               <label className="flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wider text-zinc-400">
                 <GitPullRequest className="w-3.5 h-3.5" />
                 <span>Azure DevOps</span>
               </label>
-              <LinkedAdoItems links={task.adoLinks} />
+              {task.adoLinks.length > 0 && <LinkedAdoItems links={task.adoLinks} />}
+              <AddAdoLink key={task.id} taskId={task.id} />
             </div>
           )}
 

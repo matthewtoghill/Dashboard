@@ -1,7 +1,7 @@
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import { FastifyInstance } from 'fastify';
 import { buildApp } from '../index.ts';
-import { AzError, AzRunner, describeAzFailure, limitAz, openWorkItemsWiql } from '../routes/ado.ts';
+import { AzError, AzRunner, describeAzFailure, limitAz, openWorkItemsWiql, parseAdoRef } from '../routes/ado.ts';
 import { externalLinkLabel, externalShortLabel } from '../../client/components/AdoImport.tsx';
 import { arrangeAdoItems } from '../../client/components/AdoProjectPanel.tsx';
 import { AdoSyncResult, Task } from '../../shared/types.ts';
@@ -353,6 +353,58 @@ describe('Azure DevOps import', () => {
     expect(await states()).toEqual(['Approved']);
     responses['repos pr show'] = { ...pr(11, 'Alpha', [{ id: ME_ID, vote: 10 }]), createdBy: { id: ME_ID } };
     expect(await states()).toEqual([]);
+  });
+
+  it('reads pasted ids and links in the organization', () => {
+    const id = (ref: string) => {
+      const r = parseAdoRef(ref, 'https://dev.azure.com/acme');
+      return 'externalId' in r ? r.externalId : r.error;
+    };
+    expect(id(' 123 ')).toBe('workitem/123');
+    expect(id('#123')).toBe('workitem/123');
+    expect(id('!45')).toBe('pr/45');
+    expect(id('https://dev.azure.com/acme/Alpha/_workitems/edit/123/')).toBe('workitem/123');
+    expect(id('https://acme.visualstudio.com/Alpha/_boards/board/t/Team?workitem=77')).toBe('workitem/77');
+    expect(id('https://dev.azure.com/ACME/Alpha/_git/repo%20one/pullrequest/45?_a=files')).toBe('pr/45');
+    expect(id('https://dev.azure.com/other/Alpha/_workitems/edit/123')).toMatch(/not in your Azure DevOps organization/);
+    expect(id('https://dev.azure.com/acmecorp/Alpha/_workitems/edit/123')).toMatch(/not in your/);
+    expect(id('https://dev.azure.com/acme/Alpha/_wiki')).toMatch(/not to a work item or pull request/);
+    expect(id('abc')).toMatch(/Enter a work item id/);
+  });
+
+  it('links an item by id or URL after looking it up, moving it only when asked', async () => {
+    const [a, b] = await Promise.all(
+      ['A', 'B'].map(async (title) => (await app.inject({ method: 'POST', url: '/api/tasks', payload: { title } })).json().task as Task)
+    );
+    const link = (taskId: string, ref: string, move?: boolean) =>
+      app.inject({ method: 'POST', url: '/api/ado/link', payload: { taskId, ref, move } });
+    responses['boards work-item show'] = workItem(500, 'Bug', 'Gamma', 'New');
+    responses['repos pr show'] = pr(45, 'Gamma');
+
+    expect((await link('missing', '500')).statusCode).toBe(404);
+    expect((await link(a.id, 'nope')).statusCode).toBe(400);
+    expect((await link(a.id, '500')).statusCode).toBe(201);
+    expect(calls.at(-1)).toEqual(['boards', 'work-item', 'show', '--org', ORG, '--detect', 'false', '--output', 'json', '--id', '500']);
+    expect((await link(a.id, `${ORG}Gamma/_git/repo/pullrequest/45`)).statusCode).toBe(201);
+    let tasks = await listTasks();
+    expect(tasks.find((t) => t.id === a.id)!.adoLinks).toMatchObject([
+      { externalId: 'workitem/500', title: 'Item 500', type: 'Bug', state: 'New', url: `${ORG}_workitems/edit/500` },
+      { externalId: 'pr/45', title: 'PR 45', type: 'Pull Request', state: 'active' },
+    ]);
+
+    expect((await link(a.id, '#500')).json().error).toMatch(/Already linked to this task/);
+    const conflict = await link(b.id, '500');
+    expect(conflict.statusCode).toBe(409);
+    expect(conflict.json()).toMatchObject({ taskId: a.id, taskTitle: 'A' });
+    expect((await link(b.id, '500', true)).statusCode).toBe(201);
+    tasks = await listTasks();
+    expect(tasks.find((t) => t.id === a.id)!.adoLinks.map((l) => l.externalId)).toEqual(['pr/45']);
+    expect(tasks.find((t) => t.id === b.id)!.adoLinks.map((l) => l.externalId)).toEqual(['workitem/500']);
+
+    responses['boards work-item show'] = new AzError('Azure CLI: TF401232: Work item 501 does not exist');
+    const missing = await link(a.id, '501');
+    expect(missing.statusCode).toBe(502);
+    expect(missing.json().error).toMatch(/does not exist/);
   });
 
   it('links several items to an existing task, flags it closed once all are, and unlinks', async () => {

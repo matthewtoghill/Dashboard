@@ -11,6 +11,7 @@ import {
   AdoDismissInputSchema,
   AdoFetchResult,
   AdoImportInputSchema,
+  AdoLinkInputSchema,
   AdoItem,
   AdoMention,
   AdoProjectLink,
@@ -193,6 +194,33 @@ export function awaitsMyVote(pr: AzPullRequest, meId: string): boolean {
   if (pr.isDraft) return false;
   const mine = myReview(pr, meId);
   return !!mine && !mine.vote;
+}
+
+/** https://acme.visualstudio.com/x and https://dev.azure.com/acme/x both become dev.azure.com/acme/x. */
+const canonicalAdoUrl = (url: string) =>
+  url.toLowerCase().replace(/^https:\/\/([\w-]+)\.visualstudio\.com\//, 'https://dev.azure.com/$1/');
+
+/**
+ * The external id for a pasted reference: 123 or #123 is a work item, !45 a pull request (as in
+ * Azure DevOps mentions), or a work item or pull request URL in `org`.
+ */
+export function parseAdoRef(ref: string, org: string): { externalId: string } | { error: string } {
+  const bare = /^([#!]?)(\d+)$/.exec(ref.trim());
+  if (bare) return { externalId: `${bare[1] === '!' ? 'pr' : 'workitem'}/${bare[2]}` };
+  let url: URL;
+  try {
+    url = new URL(ref.trim());
+  } catch {
+    return { error: 'Enter a work item id like 123, a pull request like !45, or an Azure DevOps link.' };
+  }
+  if (!canonicalAdoUrl(url.href).startsWith(canonicalAdoUrl(withSlash(org)))) {
+    return { error: `That link is not in your Azure DevOps organization (${org}).` };
+  }
+  const pr = /\/pullrequest\/(\d+)/i.exec(url.pathname)?.[1];
+  if (pr) return { externalId: `pr/${pr}` };
+  const workItem = /\/_workitems\/edit\/(\d+)/i.exec(url.pathname)?.[1] ?? /^\d+$/.exec(url.searchParams.get('workitem') ?? '')?.[0];
+  if (workItem) return { externalId: `workitem/${workItem}` };
+  return { error: 'That link is not to a work item or pull request.' };
 }
 
 function parseStringList(json: string | null): string[] | null {
@@ -821,6 +849,60 @@ export async function registerAdoRoutes(
       if (taskId && importedCount > 0) tx.update(tasks).set({ updatedAt: now }).where(eq(tasks.id, taskId)).run();
     });
     return { importedCount };
+  });
+
+  // POST /api/ado/link — { taskId, ref, move } links one item, given by id or URL, to the task after
+  // looking it up. An item on another task is only moved with move: true; otherwise 409 names it.
+  app.post('/api/ado/link', async (request, reply) => {
+    const parsed = AdoLinkInputSchema.safeParse(request.body);
+    if (!parsed.success) {
+      return reply.status(400).send({ error: 'Invalid link payload', details: parsed.error.flatten() });
+    }
+    const { taskId, ref, move } = parsed.data;
+    if (!db.select({ id: tasks.id }).from(tasks).where(eq(tasks.id, taskId)).get()) {
+      return reply.status(404).send({ error: 'Task not found' });
+    }
+    try {
+      const org = await resolveOrg();
+      const target = parseAdoRef(ref, org);
+      if ('error' in target) return reply.status(400).send({ error: target.error });
+      const { externalId } = target;
+      const existing = db
+        .select({ taskId: tasks.id, title: tasks.title })
+        .from(taskAdoLinks)
+        .innerJoin(tasks, eq(taskAdoLinks.taskId, tasks.id))
+        .where(eq(taskAdoLinks.externalId, externalId))
+        .get();
+      if (existing?.taskId === taskId) return reply.status(409).send({ error: 'Already linked to this task.' });
+      if (existing && !move) {
+        return reply.status(409).send({ error: `Linked to "${existing.title}".`, taskId: existing.taskId, taskTitle: existing.title });
+      }
+
+      const [kind, id] = externalId.split('/');
+      const scope = ['--org', org, '--detect', 'false', '--output', 'json'];
+      // az fails with "does not exist" for an unknown id; an empty answer is treated the same
+      let found: AdoItem | null;
+      if (kind === 'pr') {
+        const pr = parseJson<AzPullRequest>(await az(['repos', 'pr', 'show', ...scope, '--id', id]));
+        found = pr && pullRequestToItem(org, pr, 'author');
+      } else {
+        const wi = parseJson<AzWorkItem>(await az(['boards', 'work-item', 'show', ...scope, '--id', id]));
+        found = wi && workItemToItem(org, wi);
+      }
+      if (!found) return reply.status(404).send({ error: `Azure DevOps has no ${kind === 'pr' ? 'pull request' : 'work item'} ${id}.` });
+
+      const now = Date.now();
+      const link = { externalId, taskId, url: found.url, title: found.title, type: found.type, state: found.state, linkedAt: now };
+      db.transaction((tx) => {
+        tx.insert(taskAdoLinks).values(link).onConflictDoUpdate({ target: taskAdoLinks.externalId, set: link }).run();
+        const touched = existing ? [taskId, existing.taskId] : [taskId];
+        tx.update(tasks).set({ updatedAt: now }).where(inArray(tasks.id, touched)).run();
+      });
+      const { taskId: _taskId, ...saved } = link;
+      return reply.status(201).send({ link: saved });
+    } catch (err) {
+      return sendAzError(reply, err);
+    }
   });
 
   // POST /api/ado/dismissed — { externalIds, dismissed } hides items from the New list, or restores them

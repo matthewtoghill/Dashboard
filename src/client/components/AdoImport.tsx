@@ -35,10 +35,12 @@ import {
   UpdateSettingsInput,
 } from '../../shared/types.ts';
 import {
+  AdoLinkConflict,
   fetchAdoItems,
   fetchAdoProjectLinks,
   fetchAdoWorkItemTypes,
   importAdoItems,
+  linkAdoItem,
   saveAdoProjectLinks,
   setAdoDismissed,
   unlinkAdoItem,
@@ -331,6 +333,58 @@ export const LinkedAdoItems: React.FC<{ links: TaskAdoLink[] }> = ({ links }) =>
       ))}
       {unlink.isError && <p className="text-xs text-red-600 dark:text-red-400">{unlink.error.message}</p>}
     </ul>
+  );
+};
+
+/** Field linking any Azure DevOps item to the task by id (123, !45 for a PR) or URL, after looking it up. */
+export const AddAdoLink: React.FC<{ taskId: string }> = ({ taskId }) => {
+  const queryClient = useQueryClient();
+  const [draft, setDraft] = useState('');
+  const link = useMutation({
+    mutationFn: (move: boolean) => linkAdoItem(taskId, draft, move),
+    onSuccess: () => {
+      setDraft('');
+      queryClient.invalidateQueries({ queryKey: ['tasks'] });
+      queryClient.invalidateQueries({ queryKey: ['adoItems'] });
+    },
+  });
+  const conflict = link.error instanceof AdoLinkConflict ? link.error : null;
+  return (
+    <div className="space-y-1">
+      <input
+        type="text"
+        value={draft}
+        disabled={link.isPending}
+        onChange={(e) => {
+          setDraft(e.target.value);
+          link.reset();
+        }}
+        onKeyDown={(e) => {
+          if (e.key === 'Enter' && draft.trim()) {
+            e.preventDefault();
+            link.mutate(false);
+          }
+        }}
+        placeholder={link.isPending ? 'Looking it up in Azure DevOps…' : 'Link a work item (123), pull request (!45) or Azure DevOps URL'}
+        aria-label="Link Azure DevOps item by id or URL"
+        aria-invalid={link.isError}
+        className="w-full text-sm px-2.5 py-1.5 rounded-lg border border-zinc-200 dark:border-zinc-800 bg-zinc-50 dark:bg-zinc-800/60 text-zinc-900 dark:text-zinc-100 placeholder:text-zinc-400 focus:outline-none focus:border-primary-500 disabled:opacity-60"
+      />
+      {conflict ? (
+        <p className="flex items-center gap-2 text-xs text-amber-700 dark:text-amber-400">
+          <span className="min-w-0 truncate">Already linked to &ldquo;{conflict.taskTitle}&rdquo;.</span>
+          <button
+            type="button"
+            onClick={() => link.mutate(true)}
+            className="shrink-0 font-medium text-primary-600 dark:text-primary-400 hover:underline cursor-pointer"
+          >
+            Move here
+          </button>
+        </p>
+      ) : (
+        link.isError && <p className="text-xs text-red-600 dark:text-red-400">{link.error.message}</p>
+      )}
+    </div>
   );
 };
 
